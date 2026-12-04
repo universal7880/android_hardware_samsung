@@ -1,53 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+
 cc_binary_host {
     name: "dtbhtoolExynos",
-    shared_libs: [
-        "libdtbimg",
-    ],
-    static_libs: [
-        "libfdt",
-    ],
-    srcs: [
-        "mkdtbimg.c",
-    ],
     local_include_dirs: ["libdtbimg"],
-}
-
-cc_binary_host {
-    name: "mkdtbhbootimg",
-    shared_libs: [
-        "libdtbimg",
-        "libcrypto",
-    ],
-    static_libs: [
-        "libfdt",
-    ],
-    srcs: [
-        "mkbootimg.c",
-    ],
-}
-
-cc_binary_host {
-    name: "unpackdtbhbootimg",
-    srcs: [
-        "unpackbootimg.c",
-    ],
-}
-
-cc_binary_host {
-    name: "unpackdtbhimg",
-    srcs: [
-        "unpackdtbhimg.c",
-    ],
-}
-
-cc_library {
-    name: "libdtbimg",
-    host_supported: true,
     srcs: [
         "dtbimg.c",
+        "mkdtbimg.c",
     ],
-    static_libs: [
-        "libfdt",
-    ],
-    local_include_dirs: ["libdtbimg"],
+    static_libs: ["libfdt"],
+}
+
+python_binary_host {
+    name: "samsung_pack_dtbh_bootimg",
+    main: "pack_bootimg.py",
+    srcs: ["pack_bootimg.py"],
 }
