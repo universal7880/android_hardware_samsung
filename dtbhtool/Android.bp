@@ -2,6 +2,7 @@
 
 cc_binary_host {
     name: "dtbhtoolExynos",
+    defaults: ["samsung_header_path_defaults"],
     local_include_dirs: ["libdtbimg"],
     srcs: [
         "dtbimg.c",

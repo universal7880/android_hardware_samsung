@@ -4,7 +4,7 @@
 samsung_dtbh_tool := $(HOST_OUT_EXECUTABLES)/$(TARGET_CUSTOM_DTBTOOL)$(HOST_EXECUTABLE_SUFFIX)
 samsung_bootimg_packer := $(HOST_OUT_EXECUTABLES)/samsung_pack_dtbh_bootimg$(HOST_EXECUTABLE_SUFFIX)
 samsung_dtbh_image := $(PRODUCT_OUT)/dt.img
-samsung_dtb_dirs := $(addprefix $(KERNEL_OUT)/arch/$(KERNEL_ARCH)/boot/,dts/exynos dts .)
+samsung_dtb_dirs = $(addprefix $(KERNEL_OUT)/arch/$(KERNEL_ARCH)/boot/,dts/exynos dts .)
 
 $(samsung_dtbh_image): $(samsung_dtbh_tool) $(INSTALLED_KERNEL_TARGET)
 	$(call pretty,"Target Samsung DTBH image: $@")
@@ -17,9 +17,9 @@ $(samsung_dtbh_image): $(samsung_dtbh_tool) $(INSTALLED_KERNEL_TARGET)
 .PHONY: dtimage
 dtimage: $(samsung_dtbh_image)
 
-# Keep the standard header and address arguments from mkbootimg, then add DTBH.
+# mkbootimg writes the base header; the Samsung packer adds the legacy DTBH.
 define samsung-pack-boot-image
-$(hide) $(MKBOOTIMG) $(1) $(INTERNAL_MKBOOTIMG_VERSION_ARGS) $(BOARD_MKBOOTIMG_ARGS) --output $@.base
+$(hide) $(MKBOOTIMG) $(filter-out --dt $(samsung_dtbh_image),$(1)) $(INTERNAL_MKBOOTIMG_VERSION_ARGS) $(BOARD_MKBOOTIMG_ARGS) --output $@.base
 $(hide) $(samsung_bootimg_packer) $@.base $(samsung_dtbh_image)
 $(hide) $(call assert-max-image-size,$@.base,$(2))
 $(hide) mv -f $@.base $@
