@@ -14,6 +14,7 @@ soong_config_module_type {
         "name",
         "shared_libs",
         "header_libs",
+        "local_include_dirs",
     ],
 }
 
@@ -76,6 +77,9 @@ samsung_legacy_audio_cc_library_shared {
         },
         audio_header_library: {
             header_libs: ["%s"],
+            conditions_default: {
+                local_include_dirs: ["include/default"],
+            },
         },
     },
 }
