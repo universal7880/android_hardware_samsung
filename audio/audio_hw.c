@@ -4207,25 +4207,33 @@ static int receive_fm_pipe(int client, int stop_fd)
 static bool send_fm_period(struct audio_device *adev, int client, int writer,
                            const void *samples, size_t size)
 {
-    const uint8_t *data = samples;
     struct pollfd fds[] = {
         { .fd = writer, .events = POLLOUT },
         { .fd = client, .events = POLLIN },
         { .fd = adev->fm_stop_fd, .events = POLLIN },
     };
-    while (size != 0) {
-        int ready = TEMP_FAILURE_RETRY(poll(fds, 3, 250));
-        if (ready <= 0 || fds[1].revents || fds[2].revents ||
-            (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)))
-            return false;
-        ssize_t sent = TEMP_FAILURE_RETRY(write(writer, data, size));
-        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-            continue;
-        if (sent <= 0)
-            return false;
-        data += sent;
-        size -= sent;
+
+    /* Keep draining the hardware capture ring during output rerouting. */
+    int ready = TEMP_FAILURE_RETRY(poll(fds, 3, 0));
+    if (ready < 0 || fds[1].revents || fds[2].revents ||
+        (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)))
+        return false;
+
+    if (!(fds[0].revents & POLLOUT)) {
+        ALOGV("Dropping FM PCM period: playback pipe full");
+        return true;
     }
+
+    /* A complete FM period is 4096 bytes, an atomic Linux pipe write. */
+    ssize_t sent = TEMP_FAILURE_RETRY(write(writer, samples, size));
+    if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+        return true;
+
+    if (sent != (ssize_t)size) {
+        ALOGE("FM PCM pipe write failed: %zd", sent);
+        return false;
+    }
+
     return true;
 }
 
