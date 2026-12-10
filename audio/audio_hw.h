@@ -185,6 +185,7 @@ typedef enum {
 
     /* Capture usecases */
     USECASE_AUDIO_CAPTURE,
+    USECASE_CALL_RECORDING,
 
     USECASE_VOICE_CALL,
     AUDIO_USECASE_MAX
@@ -220,6 +221,7 @@ typedef enum {
     PCM_CAPTURE = 0x2,
     VOICE_CALL = 0x4,
     PCM_CAPTURE_LOW_LATENCY = 0x10,
+    PCM_CAPTURE_CALL = 0x20,
 } usecase_type_t;
 
 struct offload_cmd {

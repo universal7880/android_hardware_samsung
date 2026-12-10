@@ -121,6 +121,9 @@ static struct pcm_device_profile pcm_device_capture = {
 #ifdef SOUND_FM_DEVICE
                | AUDIO_DEVICE_IN_FM_TUNER
 #endif
+#ifdef SOUND_CALL_RECORDING
+               | AUDIO_DEVICE_IN_TELEPHONY_RX
+#endif
                ,
 };
 
@@ -155,6 +158,7 @@ static const char * const use_case_table[AUDIO_USECASE_MAX] = {
     [USECASE_AUDIO_PLAYBACK_OFFLOAD] = "compress-offload-playback",
     [USECASE_AUDIO_PLAYBACK_DEEP_BUFFER] = "playback deep-buffer",
     [USECASE_AUDIO_CAPTURE] = "capture",
+    [USECASE_CALL_RECORDING] = "incall-rec-uplink-and-downlink",
     [USECASE_VOICE_CALL] = "voice-call",
 };
 
@@ -1019,6 +1023,18 @@ static void check_and_route_usecases(struct audio_device *adev,
     }
 }
 
+static int set_call_recording_route(struct audio_device *adev, bool enable)
+{
+    struct audio_usecase *usecase = get_usecase_from_id(adev, USECASE_CALL_RECORDING);
+    if (!usecase)
+        return 0;
+
+    struct mixer_card *card = adev_get_mixer_for_card(adev, SOUND_CARD);
+    const char *path = use_case_table[USECASE_CALL_RECORDING];
+    return enable ? audio_route_apply_and_update_path(card->audio_route, path)
+                  : audio_route_reset_and_update_path(card->audio_route, path);
+}
+
 static int select_devices(struct audio_device *adev,
                           audio_usecase_t uc_id)
 {
@@ -1030,6 +1046,9 @@ static int select_devices(struct audio_device *adev,
     struct stream_out *active_out;
 
     ALOGV("%s: usecase(%d)", __func__, uc_id);
+
+    if (uc_id == USECASE_CALL_RECORDING)
+        return adev->voice.in_call ? set_call_recording_route(adev, true) : -EINVAL;
 
     usecase = get_usecase_from_type(adev, PCM_CAPTURE|VOICE_CALL);
     if (usecase != NULL) {
@@ -1144,6 +1163,9 @@ static int select_devices(struct audio_device *adev,
     /* Rely on amplifier_set_devices to distinguish between in/out devices */
     amplifier_set_input_devices(in_snd_device);
     amplifier_set_output_devices(out_snd_device);
+
+    if (adev->voice.in_call)
+        set_call_recording_route(adev, true);
 
     return 0;
 }
@@ -1945,8 +1967,10 @@ static int stop_input_stream(struct stream_in *in)
         in->fm_pcm = NULL;
     }
 #endif
-    /* Disable the tx device */
-    disable_snd_device(adev, uc_info, uc_info->in_snd_device);
+    if (in->usecase == USECASE_CALL_RECORDING)
+        set_call_recording_route(adev, false);
+    else
+        disable_snd_device(adev, uc_info, uc_info->in_snd_device);
 
     list_remove(&uc_info->adev_list_node);
     free(uc_info);
@@ -1974,6 +1998,14 @@ static int start_input_stream(struct stream_in *in)
     struct pcm_device *pcm_device;
 
     ALOGV("%s: enter: usecase(%d)", __func__, in->usecase);
+    if (in->usecase == USECASE_CALL_RECORDING &&
+            (!adev->voice.in_call || in->source != AUDIO_SOURCE_VOICE_CALL ||
+             in->devices != AUDIO_DEVICE_IN_TELEPHONY_RX))
+        return -EINVAL;
+    if (adev->active_input && adev->active_input != in &&
+            (in->usecase == USECASE_CALL_RECORDING ||
+             adev->active_input->usecase == USECASE_CALL_RECORDING))
+        return -EBUSY;
     adev->active_input = in;
     pcm_profile = get_pcm_device(in->usecase_type, in->devices);
     if (pcm_profile == NULL) {
@@ -1989,7 +2021,7 @@ static int start_input_stream(struct stream_in *in)
         goto error_config;
     }
     uc_info->id = in->usecase;
-    uc_info->type = PCM_CAPTURE;
+    uc_info->type = in->usecase == USECASE_CALL_RECORDING ? PCM_CAPTURE_CALL : PCM_CAPTURE;
     uc_info->stream = (struct audio_stream *)in;
     uc_info->devices = in->devices;
     uc_info->in_snd_device = SND_DEVICE_NONE;
@@ -2013,7 +2045,10 @@ static int start_input_stream(struct stream_in *in)
 
     list_add_tail(&adev->usecase_list, &uc_info->adev_list_node);
 
-    select_devices(adev, in->usecase);
+    ret = select_devices(adev, in->usecase);
+    if (in->usecase == USECASE_CALL_RECORDING && ret != 0)
+        goto error_open;
+    ret = 0;
 
     /* Config should be updated as profile can be changed between different calls
      * to this function:
@@ -2360,6 +2395,7 @@ int stop_voice_call(struct audio_device *adev)
 
     ALOGV("%s: enter", __func__);
     adev->voice.in_call = false;
+    set_call_recording_route(adev, false);
 
     stop_voice_session(adev->voice.session);
 
@@ -3405,6 +3441,15 @@ static ssize_t in_read(struct audio_stream_in *stream, void *buffer,
     }
 false_alarm:
 
+    if (in->usecase == USECASE_CALL_RECORDING) {
+        pthread_mutex_lock(&adev->lock);
+        bool call_active = adev->voice.in_call && in->source == AUDIO_SOURCE_VOICE_CALL &&
+                           in->devices == AUDIO_DEVICE_IN_TELEPHONY_RX;
+        pthread_mutex_unlock(&adev->lock);
+        if (!call_active)
+            goto exit;
+    }
+
     if (!list_empty(&in->pcm_dev_list)) {
        /*
         * Read PCM and:
@@ -4054,6 +4099,10 @@ static int adev_open_input_stream(struct audio_hw_device *dev,
                                audio_channel_count_from_in_mask(config->channel_mask)) != 0)
         return -EINVAL;
 
+    const bool call_recording = devices == AUDIO_DEVICE_IN_TELEPHONY_RX;
+    if (source == AUDIO_SOURCE_VOICE_CALL && !call_recording)
+        return -EINVAL;
+
     usecase_type_t usecase_type = flags & AUDIO_INPUT_FLAG_FAST ?
                         PCM_CAPTURE_LOW_LATENCY : PCM_CAPTURE;
     pcm_profile = get_pcm_device(usecase_type, devices);
@@ -4107,7 +4156,7 @@ static int adev_open_input_stream(struct audio_hw_device *dev,
     in->config = pcm_profile->config;
 
     /* Update config params with the requested sample rate and channels */
-    in->usecase = USECASE_AUDIO_CAPTURE;
+    in->usecase = call_recording ? USECASE_CALL_RECORDING : USECASE_AUDIO_CAPTURE;
     in->usecase_type = usecase_type;
 
     pthread_mutex_init(&in->lock, (const pthread_mutexattr_t *) NULL);
